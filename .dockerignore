@@ -1,0 +1,27 @@
+# Git files
+.git
+.gitignore
+.github
+
+# Helm files
+Chart.lock
+charts/
+*.tgz
+
+# Documentation
+*.md
+!docker/README.md
+docs/
+
+# Admin and config files
+admin/
+values-*.yaml
+manifest*.yaml
+
+# Misc
+misc/
+velero/
+.DS_Store
+
+# Kubernetes manifests
+templates/

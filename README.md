@@ -67,19 +67,58 @@ NOTES:
 
 DataONE uses [orcid.org](https://orcid.org) as an identity provider for common subject identifiers for people across the repository network for both authentication and access control purposes. This chart installs the [EOSC keycloak-orcid](https://github.com/eosc-kc/keycloak-orcid) provider plugin to enable login via ORCID identitities. 
 
-## Building the `keycloak-init` image
+## Deployment Options
 
-This deployment depends on a `ghcr.io/dataoneorg/keycloak-init` image which is used in an init container to provision providers and themes, and validates dependencies before the main keycloak container starts. This `keycloak-init` image is based on Alpine, and contains configuration files that are used in keycloak, including the ORCID provisioner providing ORCID logins, and our customized `dataone` theme for keycloak. The image must be rebuilt and pushed to ghcr.io any time that changes to the ORCID provider or the dataone theme have occurred. 
+This chart supports two deployment approaches:
 
-Multi-platform builds can be supported using `docker buildx`. First you have to create a builder targeting the patforms of choice, and then you can use it to build and publish an image for those architectures. Here's an example showing a build for arm64 and amd64, and pushing the resulting image to GHCR (you need to be logged in first with a GITHUB PAT):
+### Option 1: Pre-built Keycloak Image (Recommended)
+
+Use the `ghcr.io/dataoneorg/keycloak-dataone` image which has providers and themes baked in and is pre-optimized. This approach provides:
+
+- **Faster startup**: 30-60 seconds faster pod startup (no runtime build)
+- **Consistency**: All pods use identical pre-built image
+- **Efficiency**: No CPU/memory spent on build at runtime
+
+To use the pre-built image:
+
+```bash
+helm upgrade --install keycloakx -n keycloak \
+  -f values.yaml -f values-prebuilt.yaml \
+  oci://ghcr.io/dataone/charts/dataone-keycloak --version [version]
+```
+
+See [docker/README.md](docker/README.md) for details on building the pre-optimized image.
+
+### Option 2: Init Container with Runtime Build (Legacy)
+
+The default `values.yaml` uses an init container approach where:
+
+1. `ghcr.io/dataoneorg/keycloak-init` copies providers and themes to shared volumes
+2. The main Keycloak container runs a build step at startup
+3. Keycloak starts with the built configuration
+
+This approach is maintained for backwards compatibility but results in slower pod startup.
+
+## Building Custom Images
+
+See [docker/README.md](docker/README.md) for detailed instructions on building both the `keycloak-init` and `keycloak-dataone` images.
+
+Quick example for multi-platform builds:
 
 ```sh
 echo $GITHUB_PAT | docker login ghcr.io -u mbjones --password-stdin
 
 docker buildx create --use --platform=linux/arm64,linux/amd64 --name multi-platform-builder
-docker buildx inspect --bootstrap
 
-docker buildx build --platform linux/arm64/v8,linux/amd64 --push -t ghcr.io/dataoneorg/keycloak-init:0.1.0 .
+# Build pre-optimized Keycloak image
+mkdir -p providers
+wget -O providers/keycloak-orcid-1.5.0.jar \
+  https://github.com/eosc-kc/keycloak-orcid/releases/download/1.5.0/keycloak-orcid.jar
+
+docker buildx build --platform linux/arm64/v8,linux/amd64 \
+  -f docker/Dockerfile.keycloak \
+  -t ghcr.io/dataoneorg/keycloak-dataone:26.5.5-dataone-1.0.0 \
+  --push .
 ```
 
 ## Setting up CloudNativePG postgres database

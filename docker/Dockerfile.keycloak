@@ -1,0 +1,35 @@
+# Multi-stage Dockerfile to build an optimized Keycloak image with DataONE providers and themes
+# This eliminates the need for init containers and runtime build steps
+
+# Stage 1: Build the optimized Keycloak with providers and themes
+FROM quay.io/keycloak/keycloak:26.5.5 AS builder
+
+USER root
+
+# Copy providers and themes from local directories
+COPY providers/* /opt/keycloak/providers/
+COPY themes/ /opt/keycloak/themes/
+
+# Ensure correct ownership
+RUN chown -R keycloak:keycloak /opt/keycloak/providers /opt/keycloak/themes
+
+USER keycloak
+
+# Build Keycloak with vault support and all providers
+# This pre-compiles everything so runtime startup is fast
+RUN /opt/keycloak/bin/kc.sh build --vault=file
+
+# Stage 2: Create the final runtime image
+FROM quay.io/keycloak/keycloak:26.5.5
+
+USER root
+
+# Copy the built Keycloak installation from builder stage
+# This includes all compiled providers, themes, and optimized configuration
+COPY --from=builder --chown=keycloak:keycloak /opt/keycloak/ /opt/keycloak/
+
+USER keycloak
+
+# The image is now pre-built and optimized
+# At runtime, we can start directly without the build step
+ENTRYPOINT ["/opt/keycloak/bin/kc.sh"]
