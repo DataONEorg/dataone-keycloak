@@ -80,9 +80,9 @@ keycloakx:
     ## @param keycloakx.image.repository The Keycloak image repository
     repository: quay.io/keycloak/keycloak
     ## @param keycloakx.image.tag The Keycloak image tag
-    tag: "26.5.5"
+    tag: "26.8.2-3"
     ## @param keycloakx.image.digest Optional image digest (e.g. `sha256:...`); when set it is used instead of the tag
-    digest: ""
+    digest: "sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3"
     ## @param keycloakx.image.pullPolicy The Keycloak image pull policy
     pullPolicy: IfNotPresent
 
