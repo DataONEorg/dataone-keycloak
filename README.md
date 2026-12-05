@@ -81,7 +81,7 @@ The default `values.yaml` works as follows:
 
 ### Pre-built Keycloak image (in development)
 
-A `ghcr.io/dataoneorg/keycloak-dataone` image is being developed. It has the providers and theme baked in and is built ahead of time, so pods skip the runtime build. It is **not yet published or supported**. `docker/Dockerfile.keycloak` and `values-prebuilt.yaml` are work in progress and shouldn't be used for deployments yet.
+A `ghcr.io/dataoneorg/dataone-keycloak` image is being developed. It has the providers and theme baked in and is built ahead of time, so pods skip the runtime build. It is **not yet published or supported**. `docker/Dockerfile.keycloak` and `values-prebuilt.yaml` are work in progress and shouldn't be used for deployments yet.
 
 ## Building the `keycloak-init` image
 

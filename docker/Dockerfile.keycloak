@@ -1,12 +1,14 @@
 # syntax=docker/dockerfile:1.7
 #
-# ghcr.io/dataoneorg/keycloak-dataone: Keycloak with the DataONE providers and themes, pre-built
+# ghcr.io/dataoneorg/dataone-keycloak: Keycloak with the DataONE providers and themes, pre-built
 # with `kc.sh build` so pods can run `kc.sh start --optimized` without a build step at startup.
 #
 # Build from the repository root (the build context must contain themes/):
-#   docker buildx build -f docker/Dockerfile.keycloak -t keycloak-dataone:test --load .
+#   docker buildx build -f docker/Dockerfile.keycloak -t dataone-keycloak:test --load .
 #
-# Every version is set by the ARGs below. Keep KC_BASE in step with keycloakx.image in values.yaml.
+# The ARGs below hold the default version of everything in the image; override any of them with
+# --build-arg. The chart's keycloakx.image in values.yaml selects which published dataone-keycloak
+# image (tag and digest) to deploy.
 
 # Official Keycloak image, pinned by tag and digest
 ARG KC_BASE=quay.io/keycloak/keycloak:26.8.2-3@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
@@ -55,7 +57,7 @@ ENV KC_DB=postgres \
 
 COPY --from=builder /opt/keycloak/ /opt/keycloak/
 
-LABEL org.opencontainers.image.title="keycloak-dataone" \
+LABEL org.opencontainers.image.title="dataone-keycloak" \
       org.opencontainers.image.description="Keycloak with the DataONE ORCID provider and dataone theme, pre-built" \
       org.opencontainers.image.source="https://github.com/DataONEorg/dataone-keycloak" \
       org.opencontainers.image.licenses="Apache-2.0" \
