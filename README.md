@@ -69,56 +69,36 @@ DataONE uses [orcid.org](https://orcid.org) as an identity provider for common s
 
 ## Deployment Options
 
-This chart supports two deployment approaches:
+The chart deploys Keycloak using an init container and a runtime build. A pre-built image is in development (see [issue #32](https://github.com/DataONEorg/dataone-keycloak/issues/32)).
 
-### Option 1: Pre-built Keycloak Image (Recommended)
+### Init container with runtime build (current default)
 
-Use the `ghcr.io/dataoneorg/keycloak-dataone` image which has providers and themes baked in and is pre-optimized. This approach provides:
+The default `values.yaml` works as follows:
 
-- **Faster startup**: 30-60 seconds faster pod startup (no runtime build)
-- **Consistency**: All pods use identical pre-built image
-- **Efficiency**: No CPU/memory spent on build at runtime
+1. The `ghcr.io/dataoneorg/keycloak-init` init container copies the ORCID provider and the `dataone` theme into shared volumes.
+2. The Keycloak container runs `kc.sh build` at startup to apply the build-time options.
+3. Keycloak starts with `kc.sh start --optimized`.
 
-To use the pre-built image:
+### Pre-built Keycloak image (in development)
 
-```bash
-helm upgrade --install keycloakx -n keycloak \
-  -f values.yaml -f values-prebuilt.yaml \
-  oci://ghcr.io/dataone/charts/dataone-keycloak --version [version]
-```
+A `ghcr.io/dataoneorg/keycloak-dataone` image is being developed. It has the providers and theme baked in and is built ahead of time, so pods skip the runtime build. It is **not yet published or supported**. `docker/Dockerfile.keycloak` and `values-prebuilt.yaml` are work in progress and shouldn't be used for deployments yet.
 
-See [docker/README.md](docker/README.md) for details on building the pre-optimized image.
+## Building the `keycloak-init` image
 
-### Option 2: Init Container with Runtime Build (Legacy)
+This deployment depends on the `ghcr.io/dataoneorg/keycloak-init` image, which is used in an init container to provision providers and themes before the main Keycloak container starts.
+- The image is based on Alpine.
+- It contains the [EOSC keycloak-orcid](https://github.com/eosc-kc/keycloak-orcid) provider, which provides ORCID logins, and our customized `dataone` theme.
+- It must be rebuilt and pushed to ghcr.io whenever the ORCID provider or the `dataone` theme changes. Then update the image tag in `values.yaml`.
 
-The default `values.yaml` uses an init container approach where:
-
-1. `ghcr.io/dataoneorg/keycloak-init` copies providers and themes to shared volumes
-2. The main Keycloak container runs a build step at startup
-3. Keycloak starts with the built configuration
-
-This approach is maintained for backwards compatibility but results in slower pod startup.
-
-## Building Custom Images
-
-See [docker/README.md](docker/README.md) for detailed instructions on building both the `keycloak-init` and `keycloak-dataone` images.
-
-Quick example for multi-platform builds:
+`docker buildx` can build for several platforms at once: first create a builder for the platforms you want, then use it to build and publish the image. The example below builds for arm64 and amd64 and pushes the result to GHCR. You need to log in first with a GitHub PAT.
 
 ```sh
 echo $GITHUB_PAT | docker login ghcr.io -u mbjones --password-stdin
 
 docker buildx create --use --platform=linux/arm64,linux/amd64 --name multi-platform-builder
+docker buildx inspect --bootstrap
 
-# Build pre-optimized Keycloak image
-mkdir -p providers
-wget -O providers/keycloak-orcid-1.5.0.jar \
-  https://github.com/eosc-kc/keycloak-orcid/releases/download/1.5.0/keycloak-orcid.jar
-
-docker buildx build --platform linux/arm64/v8,linux/amd64 \
-  -f docker/Dockerfile.keycloak \
-  -t ghcr.io/dataoneorg/keycloak-dataone:26.5.5-dataone-1.0.0 \
-  --push .
+docker buildx build --platform linux/arm64/v8,linux/amd64 --push -t ghcr.io/dataoneorg/keycloak-init:0.2.0 .
 ```
 
 ## Setting up CloudNativePG postgres database
@@ -207,40 +187,47 @@ By default, the backups will be retained for the number of days defined in value
 
 ### Keycloak Configuration
 
-| Name                                           | Description                                                                      | Value                                                     |
-| ---------------------------------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `keycloakx.replicas`                           | The number of keycloak replicas to create (has no effect if autoscaling enabled) | `3`                                                       |
-| `keycloakx.serviceAccount.create`              | Specifies whether a ServiceAccount should be created                             | `false`                                                   |
-| `keycloakx.extraInitContainers`                | Additional init containers, e.g. for providing custom themes and providers       | `see values.yaml`                                         |
-| `keycloakx.command`                            | Overrides the default entrypoint of the Keycloak container                       | `["sh"]`                                                  |
-| `keycloakx.args`                               | Command args override the default entrypoint of the Keycloak container           | `see values.yaml`                                         |
-| `keycloakx.extraEnv`                           | Additional environment variables for Keycloak                                    | `see values.yaml`                                         |
-| `keycloakx.extraVolumes`                       | Add additional volumes, e.g. for custom themes and providers                     | `see values.yaml`                                         |
-| `keycloakx.extraVolumeMounts`                  | Add additional volumes mounts, e.g. for custom themes and providers              | `see values.yaml`                                         |
-| `keycloakx.ingress.enabled`                    | If `true`, an Ingress is created                                                 | `true`                                                    |
-| `keycloakx.ingress.ingressClassName`           | The name of the Ingress Class associated with this ingress                       | `traefik`                                                 |
-| `keycloakx.ingress.servicePort`                | The Service port targeted by the Ingress                                         | `http`                                                    |
-| `keycloakx.ingress.annotations`                | optional ingress annotations                                                     | `see values.yaml`                                         |
-| `keycloakx.ingress.rules[0].host`              | Ingress hostname for the keycloak service                                        | `auth.test.dataone.org`                                   |
-| `keycloakx.ingress.rules[0].paths[0].path`     | Ingress path for the keycloak service                                            | `{{ tpl .Values.http.relativePath $ | trimSuffix "/" }}/` |
-| `keycloakx.ingress.rules[0].paths[0].pathType` | Ingress pathType for the keycloak service                                        | `Prefix`                                                  |
-| `keycloakx.ingress.tls[0].hosts`               | TLS hostname for the keycloak service                                            | `["auth.test.dataone.org"]`                               |
-| `keycloakx.ingress.tls[0].secretName`          | TLS secret name for the keycloak service                                         | `ingress-tls-cert`                                        |
-| `keycloakx.database.database`                  | The name of the database used by the keycloak service.                           | `keycloak`                                                |
-| `keycloakx.database.replicas`                  | The number of database replicas used by the keycloak service.                    | `3`                                                       |
-| `keycloakx.database.storageClass`              | The storageClass to be used by CloudNativePG to create storage volumes.          | `csi-cephfs-sc-ephemeral`                                 |
-| `keycloakx.database.size`                      | The size to be used by CloudNativePG to create storage volumes.                  | `100Gi`                                                   |
-| `keycloakx.database.username`                  | Name of the application database owner and user for keycloak                     | `keycloak`                                                |
-| `keycloakx.database.existingSecret`            | Secret to be used for postgres password                                          | `keycloak-pg`                                             |
-| `keycloakx.database.existingSecretKey`         | name of the key in the existingSecret containing the password field              | `password`                                                |
-| `keycloakx.database.vendor`                    | name of the database vendor, only `postgres` supported in Keycloak now           | `postgres`                                                |
-| `keycloakx.database.image.name`                | Full CNPG PostgreSQL image reference; changing it triggers a minor upgrade      | `ghcr.io/cloudnative-pg/postgresql:17.12-standard-trixie` |
-| `keycloakx.database.hostname`                  | the hostname of the database service.                                            | `keycloakx-cnpg-rw`                                       |
-| `keycloakx.database.port`                      | the port used for connecting to the database                                     | `5432`                                                    |
-| `keycloakx.proxy.enabled`                      | true if keycloak is installed behind a proxy like a k8s Ingress                  | `true`                                                    |
-| `keycloakx.proxy.mode`                         | set to `xforwarded` if X-Forwarded` headers are set by the proxy                 | `xforwarded`                                              |
-| `keycloakx.proxy.http.enabled`                 | true if keycloak is proxy uses http                                              | `true`                                                    |
-| `keycloakx.http.relativePath`                  | The path at which the ingress will respond, typically `/auth`                    | `/`                                                       |
+| Name                                                          | Description                                                                                                                                                                                                                                                                                                              | Value                                                                  |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| `keycloakx.replicas`                                          | The number of keycloak replicas to create (has no effect if autoscaling enabled)                                                                                                                                                                                                                                         | `3`                                                                    |
+| `keycloakx.serviceAccount.create`                             | Specifies whether a ServiceAccount should be created                                                                                                                                                                                                                                                                     | `false`                                                                |
+| `keycloakx.extraInitContainers`                               | Additional init containers, e.g. for providing custom themes and providers                                                                                                                                                                                                                                               | `see values.yaml`                                                      |
+| `keycloakx.command`                                           | Overrides the default entrypoint of the Keycloak container                                                                                                                                                                                                                                                               | `["sh"]`                                                               |
+| `keycloakx.args`                                              | Command args override the default entrypoint of the Keycloak container                                                                                                                                                                                                                                                   | `see values.yaml`                                                      |
+| `keycloakx.extraEnv`                                          | Additional environment variables for Keycloak                                                                                                                                                                                                                                                                            | `see values.yaml`                                                      |
+| `keycloakx.extraVolumes`                                      | Add additional volumes, e.g. for custom themes and providers                                                                                                                                                                                                                                                             | `see values.yaml`                                                      |
+| `keycloakx.extraVolumeMounts`                                 | Add additional volumes mounts, e.g. for custom themes and providers                                                                                                                                                                                                                                                      | `see values.yaml`                                                      |
+| `keycloakx.ingress.enabled`                                   | If `true`, an Ingress is created                                                                                                                                                                                                                                                                                         | `true`                                                                 |
+| `keycloakx.ingress.ingressClassName`                          | The name of the Ingress Class associated with this ingress                                                                                                                                                                                                                                                               | `traefik`                                                              |
+| `keycloakx.ingress.servicePort`                               | The Service port targeted by the Ingress                                                                                                                                                                                                                                                                                 | `http`                                                                 |
+| `keycloakx.ingress.annotations`                               | optional ingress annotations                                                                                                                                                                                                                                                                                             | `see values.yaml`                                                      |
+| `keycloakx.ingress.rules[0].host`                             | Ingress hostname for the keycloak service                                                                                                                                                                                                                                                                                | `auth.test.dataone.org`                                                |
+| `keycloakx.ingress.rules[0].paths[0].path`                    | Ingress path for the keycloak service                                                                                                                                                                                                                                                                                    | `{{ trimSuffix "/" (tpl .Values.http.relativePath $) }}/`              |
+| `keycloakx.ingress.rules[0].paths[0].pathType`                | Ingress pathType for the keycloak service                                                                                                                                                                                                                                                                                | `Prefix`                                                               |
+| `keycloakx.ingress.tls[0].hosts`                              | TLS hostname for the keycloak service                                                                                                                                                                                                                                                                                    | `["auth.test.dataone.org"]`                                            |
+| `keycloakx.ingress.tls[0].secretName`                         | TLS secret name for the keycloak service                                                                                                                                                                                                                                                                                 | `ingress-tls-cert`                                                     |
+| `keycloakx.database.database`                                 | The name of the database used by the keycloak service.                                                                                                                                                                                                                                                                   | `keycloak`                                                             |
+| `keycloakx.database.image.name`                               | Required. Full PostgreSQL image reference, e.g. ghcr.io/cloudnative-pg/postgresql:17.12-standard-trixie (a dated tag or @sha256: digest is recommended). Changing it and running helm upgrade performs a rolling minor upgrade. Image catalogs are not supported.                                                        | `ghcr.io/cloudnative-pg/postgresql:17.12-202611230809-standard-trixie` |
+| `keycloakx.database.primaryUpdateStrategy`                    | `unsupervised` (the default): the operator updates the primary automatically after the replicas. `supervised`: the operator updates the replicas, then waits for an admin to finish the primary with `kubectl cnpg promote` or `kubectl cnpg restart`.                                                                   | `unsupervised`                                                         |
+| `keycloakx.database.primaryUpdateMethod`                      | `switchover`: promote an already-updated replica and restart the old primary as a replica, so the database is unavailable for only a few seconds. `restart` (CNPG default): restart the primary in place, so there is no primary until it comes back.                                                                    | `switchover`                                                           |
+| `keycloakx.database.smartShutdownTimeout`                     | Seconds Postgres waits in "smart" shutdown (no new connections, existing ones may finish) before CNPG switches to a "fast" shutdown. Keycloak's connection pool never closes its connections on its own, so a smart shutdown always waits the full timeout. 30s is plenty for in-flight transactions. CNPG default: 180. | `30`                                                                   |
+| `keycloakx.database.collationRefresh.enabled`                 | Create the collation refresh Job when the PostgreSQL image changes                                                                                                                                                                                                                                                       | `true`                                                                 |
+| `keycloakx.database.collationRefresh.force`                   | Create the Job even if the image is unchanged, e.g. to retry a failed run                                                                                                                                                                                                                                                | `false`                                                                |
+| `keycloakx.database.collationRefresh.timeoutSeconds`          | Maximum time the Job may run, including waiting for the rollout                                                                                                                                                                                                                                                          | `3600`                                                                 |
+| `keycloakx.database.collationRefresh.ttlSecondsAfterFinished` | How long the finished Job and its logs are kept                                                                                                                                                                                                                                                                          | `604800`                                                               |
+| `keycloakx.database.replicas`                                 | The number of database replicas used by the keycloak service.                                                                                                                                                                                                                                                            | `3`                                                                    |
+| `keycloakx.database.storageClass`                             | The storageClass to be used by CloudNativePG to create storage volumes.                                                                                                                                                                                                                                                  | `csi-cephfs-sc-ephemeral`                                              |
+| `keycloakx.database.size`                                     | The size to be used by CloudNativePG to create storage volumes.                                                                                                                                                                                                                                                          | `100Gi`                                                                |
+| `keycloakx.database.username`                                 | Name of the application database owner and user for keycloak                                                                                                                                                                                                                                                             | `keycloak`                                                             |
+| `keycloakx.database.existingSecret`                           | Secret to be used for postgres password                                                                                                                                                                                                                                                                                  | `keycloak-pg`                                                          |
+| `keycloakx.database.existingSecretKey`                        | name of the key in the existingSecret containing the password field                                                                                                                                                                                                                                                      | `password`                                                             |
+| `keycloakx.database.vendor`                                   | name of the database vendor, only `postgres` supported in Keycloak now                                                                                                                                                                                                                                                   | `postgres`                                                             |
+| `keycloakx.database.hostname`                                 | the hostname of the database service.                                                                                                                                                                                                                                                                                    | `keycloakx-cnpg-rw`                                                    |
+| `keycloakx.database.port`                                     | the port used for connecting to the database                                                                                                                                                                                                                                                                             | `5432`                                                                 |
+| `keycloakx.proxy.enabled`                                     | true if keycloak is installed behind a proxy like a k8s Ingress                                                                                                                                                                                                                                                          | `true`                                                                 |
+| `keycloakx.proxy.mode`                                        | set to `xforwarded` if `X-Forwarded` headers are set by the proxy                                                                                                                                                                                                                                                        | `xforwarded`                                                           |
+| `keycloakx.proxy.http.enabled`                                | true if keycloak is proxy uses http                                                                                                                                                                                                                                                                                      | `true`                                                                 |
+| `keycloakx.http.relativePath`                                 | The path at which the ingress will respond, typically `/auth`                                                                                                                                                                                                                                                            | `/`                                                                    |
 
 ### Database Backups
 
