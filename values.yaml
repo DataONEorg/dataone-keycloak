@@ -72,15 +72,19 @@ keycloakx:
   ## @param keycloakx.replicas The number of keycloak replicas to create (has no effect if autoscaling enabled)
   replicas: 3
 
-  #image:
-    # The Keycloak image repository
-    #repository: quay.io/keycloak/keycloak
-    # Overrides the Keycloak image tag whose default is the chart appVersion
-    #tag: "26.3.3"
-    # Overrides the Keycloak image tag with a specific digest
-    #digest: ""
-    # The Keycloak image pull policy
-    #pullPolicy: IfNotPresent
+  ## The Keycloak image is pinned here rather than taken from the keycloakx chart default, so that
+  ## upgrading the keycloakx dependency never changes the Keycloak version by itself.
+  ## IMPORTANT: a Keycloak minor-version upgrade (e.g. 26.5 -> 26.8) migrates the database and cannot be
+  ## done as a rolling update. Scale the StatefulSet to 0 before running `helm upgrade` (see README).
+  image:
+    ## @param keycloakx.image.repository The Keycloak image repository
+    repository: quay.io/keycloak/keycloak
+    ## @param keycloakx.image.tag The Keycloak image tag
+    tag: "26.5.5"
+    ## @param keycloakx.image.digest Optional image digest (e.g. `sha256:...`); when set it is used instead of the tag
+    digest: ""
+    ## @param keycloakx.image.pullPolicy The Keycloak image pull policy
+    pullPolicy: IfNotPresent
 
   serviceAccount:
     ## @param keycloakx.serviceAccount.create Specifies whether a ServiceAccount should be created
