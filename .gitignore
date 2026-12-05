@@ -174,3 +174,6 @@ admin/orcid-credentials.properties
 admin/realm-backups/
 values-*-overrides.yaml
 values-prebuilt.yaml
+
+# VS Code
+.vscode/
