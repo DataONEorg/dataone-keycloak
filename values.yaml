@@ -12,59 +12,75 @@
 
 ## @section Global Properties Shared Across Sub-Charts Within This Deployment
 ##
+## `values.yaml` holds the defaults shared by every deployment. Settings that differ between clusters
+## (hostnames, ORCID client, storage classes) go in a per-cluster override file passed with a second `-f`.
+## Keys marked "Required" have no usable default, and the chart fails to render without them.
+##
 global:
-  ## @param global.defaultStorageClass Global default StorageClass for Persistent Volume(s)
+  ## @param global.defaultStorageClass Default StorageClass for the database volumes, used when `keycloakx.database.storageClass` is empty. Leave both empty to use the cluster's default StorageClass.
   ##
-  ## Inspect your cluster to see what storageClass is set as default:
+  ## Inspect your cluster to see which storage classes are available:
   ##    $  kubectl get storageclass
-  ## ...and then explicitly set defaultStorageClass to match the name of the default storageclass
-  ## (e.g. for Rancher Desktop, use:   defaultStorageClass: local-path)
   ##
-  defaultStorageClass: csi-cephfs-sc-ephemeral
+  defaultStorageClass: ""
 
   orcid:
-    ## @param global.orcid.clientId ORCID client identifier from orcid.org
+    ## @param global.orcid.clientId ORCID client identifier from orcid.org. Required when `global.realm.import` is true.
     ##
     ## This deployment is configured to use an ORCID identity provider as the main mechanism for
-    ## authenticating users. You will need to provide an ORCID ClientId in this value to enable
-    ## authentication to succeed. The associated ORCID Client secret is also needed, but is
-    ## provided via a Kubernetes secret (kc-vault)
+    ## authenticating users. The associated ORCID client secret is provided by the Keycloak vault
+    ## (Kubernetes secret `kc-vault`), not by Helm values.
     ##
-    clientId: PUT-your-orcid-clientid-here
+    clientId: ""
 
-    ## @param global.orcid.baseUrl Endpoint URL for base ORCID auth services
+    ## @param global.orcid.baseUrl Endpoint URL for base ORCID auth services (sandbox: `https://sandbox.orcid.org/oauth`)
     ##
-    ## You will need to provide the ORCID base endpoint URL for authentication, which differs between
-    ## the ORCID production environment and sandbox environment.
-    ## Typical production value: "https://orcid.org/oauth"
-    ##
-    baseUrl: "https://sandbox.orcid.org/oauth"
+    baseUrl: "https://orcid.org/oauth"
 
-    ## @param global.orcid.userInfoUrl Endpoint URL for accessing user info from ORCID
+    ## @param global.orcid.userInfoUrl Endpoint URL for accessing user info from ORCID (sandbox: `https://api.sandbox.orcid.org/v3.0`)
     ##
-    ## You will need to provide the ORCID endpoint URL for user info, which differs between
-    ## the ORCID production environment and sandbox environment.
-    ## Typical production value: "https://api.orcid.org/v3.0"
-    ##
-    userInfoUrl: "https://api.sandbox.orcid.org/v3.0"
+    userInfoUrl: "https://api.orcid.org/v3.0"
 
   client:
-    ## @param global.client.rootUrl client root URLfor default OIDC client to be set up
+    ## @param global.client.rootUrl Root URL for the default OIDC client (`d1-confidential`). Required when `global.realm.import` is true.
     ##
     ## All relative URLs in the client config are relative to this root
     ##
-    rootUrl: "https://api.test.dataone.org"
+    rootUrl: ""
 
-    ## @param global.client.clientSecret client secret for default OIDC client to be set up
+    ## @param global.client.clientSecret Client secret for the default OIDC client (`d1-confidential`). Required when `global.realm.import` is true.
     ##
-    ## This deployment is configured to create a client OIDC endpoint using this clientSecret
-    ##
-    clientSecret: PUT-your-oidc-client-secret-here
+    clientSecret: ""
 
   realm:
-    ## @param global.realm.frontend URL of the frontend for the deployed realm
+    ## @param global.realm.frontend Required. Public URL of Keycloak, e.g. `https://auth.example.org`. Sets the Keycloak hostname, the ingress host and the realm frontend URL.
     ##
-      frontend: https://auth.test.dataone.org
+    frontend: ""
+
+    ## @param global.realm.import Import the `dataone` realm from `realms/dataone-realm.json` at startup
+    ##
+    ## Only for building a fresh test deployment. When true, the `realms` ConfigMap is created and mounted
+    ## at /opt/keycloak/data/import, and Keycloak imports it if the realm does not already exist
+    ## (an existing realm is never overwritten). When false, nothing is imported, so an empty database
+    ## shows up as a missing realm rather than a stale copy.
+    ##
+    import: false
+
+  runtimeBuild:
+    ## @param global.runtimeBuild.enabled Run `kc.sh build` in each pod at startup, with providers and themes copied in by an init container
+    ##
+    ## true: an init container copies the ORCID provider and the dataone theme into emptyDir volumes, and
+    ##       the pod runs `kc.sh build` before `kc.sh start --optimized`. Useful for theme development.
+    ## false: the image must already be built (`kc.sh build`) with the providers and themes inside it;
+    ##       the pod runs `kc.sh start --optimized` directly.
+    ##
+    enabled: true
+
+  ## @param global.logLevel Keycloak log level (`KC_LOG_LEVEL`): a root level, optionally followed by comma-separated `category:level` entries
+  ##
+  ## For debugging, add categories such as `org.keycloak.protocol.oidc:trace` or `org.keycloak.vault:trace`.
+  ##
+  logLevel: "info,org.keycloak.events:debug"
 
 ## @section Keycloak Configuration
 keycloakx:
@@ -90,11 +106,12 @@ keycloakx:
     ## @param keycloakx.serviceAccount.create Specifies whether a ServiceAccount should be created
     create: false
 
-  ## @param keycloakx.extraInitContainers [default: see values.yaml] Additional init containers, e.g. for providing custom themes and providers
-  ## [default: see values.yaml]
+  ## @param keycloakx.extraInitContainers [default: see values.yaml] Init containers; used only when `global.runtimeBuild.enabled` is true
+  ##
   ## These are responsible for copying themes and providers to their installed locations in /opt/keycloak/{themes,providers}
   ## Currently this does so by mounting an EmptyDir volume first in the initcontainer, copying files to it, then mounting it in the target container
   extraInitContainers: |
+    {{- if .Values.global.runtimeBuild.enabled -}}
     - name: keycloak-init
       image: ghcr.io/dataoneorg/keycloak-init:0.2.0
       imagePullPolicy: IfNotPresent
@@ -113,62 +130,103 @@ keycloakx:
           mountPath: /opt/keycloak/providers
         - name: themes
           mountPath: /opt/keycloak/themes
+    {{- end }}
 
-  ## @param keycloakx.command Overrides the default entrypoint of the Keycloak container
+  ## @param keycloakx.command [default: see values.yaml] Overrides the default entrypoint of the Keycloak container
   ##
-  ## Many functions in keycloak get initialized at startup via CLI parameters. These include:
-  ##    - logging
-  ##    - theme caching
-  ##    - debug mode
+  ## Keycloak is configured with environment variables (see `extraEnv`), not command-line options,
+  ## so `command` and `args` are the same in every deployment and should not need to be overridden.
   command:
-    - sh
-  ## @param keycloakx.args [default: see values.yaml] Command args override the default entrypoint of the Keycloak container
+    - /bin/sh
+  ## @param keycloakx.args [default: see values.yaml] Arguments for `command`
+  ##
+  ## When `global.runtimeBuild.enabled` is true (`DATAONE_RUNTIME_BUILD=true`), run `kc.sh build` first.
+  ## `--import-realm` imports whatever is in /opt/keycloak/data/import, which is empty unless
+  ## `global.realm.import` is true.
   args:
     - -c
-    - "/opt/keycloak/bin/kc.sh build --vault=file && /opt/keycloak/bin/kc.sh --verbose start --http-port=8080 --hostname https://auth.test.dataone.org --hostname-strict=false --spi-events-listener-jboss-logging-success-level=info --spi-events-listener-jboss-logging-error-level=warn --spi-theme--static-max-age=-1 --spi-theme--cache-themes=false --spi-theme--cache-templates=false --log-level=error --log-level-org.keycloak.events=debug --log-level-org.keycloak.social.user_profile_dump=debug --log-level-org.keycloak.vault=trace --log-level-org.keycloak.services=info --log-level-org.keycloak.protocol.oidc=trace --log-level-org.keycloak.services.resources.admin=trace --vault-dir=/opt/keycloak/vault --import-realm --optimized"
+    - >-
+      set -e;
+      if [ "$DATAONE_RUNTIME_BUILD" = "true" ]; then /opt/keycloak/bin/kc.sh build; fi;
+      exec /opt/keycloak/bin/kc.sh --verbose start --optimized --import-realm
 
-  ## @param keycloakx.extraEnv [default: see values.yaml] Additional environment variables for Keycloak
+  ## @param keycloakx.extraEnv [default: see values.yaml] Environment variables that configure Keycloak
   ##
-  ## - KEYCLOAK_ADMIN is used to create a default admin account, which can be deleted once a long-term admin account has been created
-  ## - JAVA_OPTS_APPEND are necessary for startup using a k8s Ingress proxy and with replicas > 1
+  ## Every Keycloak option can be set as an environment variable: `--some-option` becomes `KC_SOME_OPTION`,
+  ## and `--spi-a--b--c` becomes `KC_SPI_A__B__C`. See https://www.keycloak.org/server/all-config
+  ## The keycloakx chart sets the database, cache, proxy, health and metrics options itself.
+  ##
+  ## - KC_BOOTSTRAP_ADMIN_* create a temporary admin account, only when the master realm does not exist yet
+  ##   (a fresh database). Replace it with a permanent admin account, then delete it.
+  ## - JAVA_OPTS_APPEND: -XX:-UseBASE64Intrinsics works around a JDK bug on some CPUs.
   extraEnv: |
-    - name: KEYCLOAK_ADMIN
+    - name: DATAONE_RUNTIME_BUILD
+      value: {{ .Values.global.runtimeBuild.enabled | quote }}
+    - name: KC_HOSTNAME
+      value: {{ required "global.realm.frontend is required" .Values.global.realm.frontend | quote }}
+    - name: KC_HOSTNAME_STRICT
+      value: "false"
+    - name: KC_HTTP_PORT
+      value: "8080"
+    - name: KC_VAULT
+      value: file
+    - name: KC_VAULT_DIR
+      value: /opt/keycloak/vault
+    - name: KC_LOG_LEVEL
+      value: {{ .Values.global.logLevel | quote }}
+    - name: KC_SPI_EVENTS_LISTENER__JBOSS_LOGGING__SUCCESS_LEVEL
+      value: info
+    - name: KC_SPI_EVENTS_LISTENER__JBOSS_LOGGING__ERROR_LEVEL
+      value: warn
+    - name: KC_SPI_THEME__STATIC_MAX_AGE
+      value: "-1"
+    - name: KC_SPI_THEME__CACHE_THEMES
+      value: "false"
+    - name: KC_SPI_THEME__CACHE_TEMPLATES
+      value: "false"
+    - name: KC_BOOTSTRAP_ADMIN_USERNAME
       value: kcadmin
-    - name: KEYCLOAK_ADMIN_PASSWORD
+    - name: KC_BOOTSTRAP_ADMIN_PASSWORD
       valueFrom:
         secretKeyRef:
           name: keycloak
           key: admin-password
     - name: JAVA_OPTS_APPEND
-      value: >-
-        -Djgroups.dns.query={{ include "keycloak.fullname" . }}-headless
-        -XX:-UseBASE64Intrinsics
+      value: -XX:-UseBASE64Intrinsics
 
-  ## @param keycloakx.extraVolumes [default: see values.yaml] Add additional volumes, e.g. for custom themes and providers
+  ## @param keycloakx.extraVolumes [default: see values.yaml] Additional volumes: the Keycloak vault, plus the volumes for runtime-build mode and realm import
   ##
-  ## Currently, `providers` is set up as an emptyDir which is mounted and then the ORCID provider is copied into the volume
+  ## In runtime-build mode, `providers` and `themes` are emptyDir volumes filled by the init container.
   extraVolumes: |
+    - name: vault
+      secret:
+          secretName: kc-vault
+    {{- if .Values.global.runtimeBuild.enabled }}
     - name: providers
       emptyDir: {}
     - name: themes
       emptyDir: {}
+    {{- end }}
+    {{- if .Values.global.realm.import }}
     - name: realms
       configMap:
           name: realms
-    - name: vault
-      secret:
-          secretName: kc-vault
+    {{- end }}
 
-  ## @param keycloakx.extraVolumeMounts [default: see values.yaml] Add additional volumes mounts, e.g. for custom themes and providers
+  ## @param keycloakx.extraVolumeMounts [default: see values.yaml] Mounts for `extraVolumes`
   extraVolumeMounts: |
+    - name: vault
+      mountPath: /opt/keycloak/vault
+    {{- if .Values.global.runtimeBuild.enabled }}
     - name: providers
       mountPath: /opt/keycloak/providers
     - name: themes
       mountPath: /opt/keycloak/themes
+    {{- end }}
+    {{- if .Values.global.realm.import }}
     - name: realms
       mountPath: /opt/keycloak/data/import
-    - name: vault
-      mountPath: /opt/keycloak/vault
+    {{- end }}
 
   ingress:
     ## @param keycloakx.ingress.enabled If `true`, an Ingress is created
@@ -183,8 +241,8 @@ keycloakx:
       cert-manager.io/cluster-issuer: "letsencrypt-prod"
 
     rules:
-        ## @param keycloakx.ingress.rules[0].host Ingress hostname for the keycloak service
-      - host: &hostname auth.test.dataone.org
+        ## @param keycloakx.ingress.rules[0].host Ingress hostname for the keycloak service, taken from `global.realm.frontend`
+      - host: &hostname '{{ (urlParse (required "global.realm.frontend is required" .Values.global.realm.frontend)).host }}'
         ## Paths for the host
         paths:
           -
@@ -276,9 +334,12 @@ keycloakx:
     ##
     replicas: 3
 
-    ## @param keycloakx.database.storageClass The storageClass to be used by CloudNativePG to create storage volumes.
+    ## @param keycloakx.database.storageClass StorageClass for the CloudNativePG volumes. Empty means `global.defaultStorageClass`.
     ##
-    storageClass: csi-cephfs-sc-ephemeral
+    ## IMPORTANT: the storage class of an existing database cannot be changed in place. Set it explicitly
+    ## in each cluster's override file to match the existing volumes (`kubectl get pvc`).
+    ##
+    storageClass: ""
 
     ## @param keycloakx.database.size The size to be used by CloudNativePG to create storage volumes.
     ##
