@@ -1,35 +1,64 @@
-# Multi-stage Dockerfile to build an optimized Keycloak image with DataONE providers and themes
-# This eliminates the need for init containers and runtime build steps
+# syntax=docker/dockerfile:1.7
+#
+# ghcr.io/dataoneorg/keycloak-dataone: Keycloak with the DataONE providers and themes, pre-built
+# with `kc.sh build` so pods can run `kc.sh start --optimized` without a build step at startup.
+#
+# Build from the repository root (the build context must contain themes/):
+#   docker buildx build -f docker/Dockerfile.keycloak -t keycloak-dataone:test --load .
+#
+# Every version is set by the ARGs below. Keep KC_BASE in step with keycloakx.image in values.yaml.
 
-# Stage 1: Build the optimized Keycloak with providers and themes
-FROM quay.io/keycloak/keycloak:26.5.5 AS builder
+# Official Keycloak image, pinned by tag and digest
+ARG KC_BASE=quay.io/keycloak/keycloak:26.8.2-3@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+# EOSC keycloak-orcid identity provider: https://github.com/eosc-kc/keycloak-orcid/releases
+# (sha256 of the release asset keycloak-orcid.jar)
+ARG ORCID_VERSION=1.5.0
+ARG ORCID_SHA256=d70830f63796769bb181d30cf3bfe9ffe3594dab6295cd8455f88b5048cdb640
 
-USER root
+FROM ${KC_BASE} AS builder
 
-# Copy providers and themes from local directories
-COPY providers/* /opt/keycloak/providers/
-COPY themes/ /opt/keycloak/themes/
+ARG ORCID_VERSION
+ARG ORCID_SHA256
 
-# Ensure correct ownership
-RUN chown -R keycloak:keycloak /opt/keycloak/providers /opt/keycloak/themes
+# Build-time options. They are fixed into the image by `kc.sh build`, and they must match what the
+# chart sets at runtime (the keycloakx subchart sets the first four, values.yaml sets KC_VAULT).
+# If they differ, Keycloak logs a warning and the pod ignores --optimized. All other options are
+# run-time options, set by the chart.
+ENV KC_DB=postgres \
+    KC_HEALTH_ENABLED=true \
+    KC_METRICS_ENABLED=true \
+    KC_HTTP_RELATIVE_PATH=/ \
+    KC_VAULT=file
 
-USER keycloak
+ADD --checksum=sha256:${ORCID_SHA256} --chown=keycloak:root --chmod=0644 \
+    https://github.com/eosc-kc/keycloak-orcid/releases/download/${ORCID_VERSION}/keycloak-orcid.jar \
+    /opt/keycloak/providers/keycloak-orcid-${ORCID_VERSION}.jar
 
-# Build Keycloak with vault support and all providers
-# This pre-compiles everything so runtime startup is fast
-RUN /opt/keycloak/bin/kc.sh build --vault=file
+COPY --chown=keycloak:root themes/dataone /opt/keycloak/themes/dataone
 
-# Stage 2: Create the final runtime image
-FROM quay.io/keycloak/keycloak:26.5.5
+RUN /opt/keycloak/bin/kc.sh build
 
-USER root
 
-# Copy the built Keycloak installation from builder stage
-# This includes all compiled providers, themes, and optimized configuration
-COPY --from=builder --chown=keycloak:keycloak /opt/keycloak/ /opt/keycloak/
+FROM ${KC_BASE}
 
-USER keycloak
+ARG KC_BASE
+ARG ORCID_VERSION
+ARG IMAGE_VERSION=dev
 
-# The image is now pre-built and optimized
-# At runtime, we can start directly without the build step
-ENTRYPOINT ["/opt/keycloak/bin/kc.sh"]
+# Same build-time options as the builder stage, so that a `kc.sh build` in the pod
+# (global.runtimeBuild.enabled) produces the same result.
+ENV KC_DB=postgres \
+    KC_HEALTH_ENABLED=true \
+    KC_METRICS_ENABLED=true \
+    KC_HTTP_RELATIVE_PATH=/ \
+    KC_VAULT=file
+
+COPY --from=builder /opt/keycloak/ /opt/keycloak/
+
+LABEL org.opencontainers.image.title="keycloak-dataone" \
+      org.opencontainers.image.description="Keycloak with the DataONE ORCID provider and dataone theme, pre-built" \
+      org.opencontainers.image.source="https://github.com/DataONEorg/dataone-keycloak" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.version="${IMAGE_VERSION}" \
+      org.opencontainers.image.base.name="${KC_BASE}" \
+      org.dataone.keycloak-orcid.version="${ORCID_VERSION}"
