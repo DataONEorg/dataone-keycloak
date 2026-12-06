@@ -97,9 +97,9 @@ keycloakx:
     ## @param keycloakx.image.repository The Keycloak image repository
     repository: ghcr.io/dataoneorg/dataone-keycloak
     ## @param keycloakx.image.tag The Keycloak image tag
-    tag: "26.8.2-3-dataone-1.0.0-rc1"
+    tag: "1.4.0-rc4"
     ## @param keycloakx.image.digest Optional image digest (e.g. `sha256:...`); when set it is used instead of the tag
-    digest: "sha256:971b3595d77836ea176c869672aaedf411fd0564621f70037767af0c99f29229"
+    digest: "sha256:9799a1a10a073babd474fd74bb8692ec9e51e6e58d2a565d38b596f416011a71"
     ## @param keycloakx.image.pullPolicy The Keycloak image pull policy
     pullPolicy: IfNotPresent
 
