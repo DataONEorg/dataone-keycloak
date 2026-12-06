@@ -67,14 +67,16 @@ global:
     import: false
 
   runtimeBuild:
-    ## @param global.runtimeBuild.enabled Run `kc.sh build` in each pod at startup, with providers and themes copied in by an init container
+    ## @param global.runtimeBuild.enabled Theme-development mode: run `kc.sh build` in each pod at startup and turn theme caching off
     ##
-    ## true: an init container copies the ORCID provider and the dataone theme into emptyDir volumes, and
-    ##       the pod runs `kc.sh build` before `kc.sh start --optimized`. Useful for theme development.
-    ## false: the image must already be built (`kc.sh build`) with the providers and themes inside it;
-    ##       the pod runs `kc.sh start --optimized` directly.
+    ## false (default): the pod runs `kc.sh start --optimized` directly, using the build already in the
+    ##       image, with theme caching on.
+    ## true: the pod runs `kc.sh build` first (about 15-20 s), so build-time options can be tried without
+    ##       building a new image, and theme caching is off, so theme files copied into a running pod
+    ##       (`kubectl cp`) show up on the next page load. Use it on dev only.
+    ## Both modes use the same image, which already contains the ORCID provider and the dataone theme.
     ##
-    enabled: true
+    enabled: false
 
   ## @param global.logLevel Keycloak log level (`KC_LOG_LEVEL`): a root level, optionally followed by comma-separated `category:level` entries
   ##
@@ -88,49 +90,25 @@ keycloakx:
   ## @param keycloakx.replicas The number of keycloak replicas to create (has no effect if autoscaling enabled)
   replicas: 3
 
-  ## The Keycloak image is pinned here rather than taken from the keycloakx chart default, so that
-  ## upgrading the keycloakx dependency never changes the Keycloak version by itself.
+  ## The DataONE Keycloak image, built from docker/Dockerfile.keycloak: the official Keycloak image plus
+  ## the ORCID provider and the dataone theme, already built with `kc.sh build`. Its tag is
+  ## <Keycloak tag>-dataone-<version>. Pinning it here also means that upgrading the keycloakx
+  ## dependency never changes the Keycloak version by itself.
   ## IMPORTANT: a Keycloak minor-version upgrade (e.g. 26.5 -> 26.8) migrates the database and cannot be
   ## done as a rolling update. Scale the StatefulSet to 0 before running `helm upgrade` (see README).
   image:
     ## @param keycloakx.image.repository The Keycloak image repository
-    repository: quay.io/keycloak/keycloak
+    repository: ghcr.io/dataoneorg/dataone-keycloak
     ## @param keycloakx.image.tag The Keycloak image tag
-    tag: "26.8.2-3"
+    tag: "26.8.2-3-dataone-1.0.0-rc1"
     ## @param keycloakx.image.digest Optional image digest (e.g. `sha256:...`); when set it is used instead of the tag
-    digest: "sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3"
+    digest: "sha256:971b3595d77836ea176c869672aaedf411fd0564621f70037767af0c99f29229"
     ## @param keycloakx.image.pullPolicy The Keycloak image pull policy
     pullPolicy: IfNotPresent
 
   serviceAccount:
     ## @param keycloakx.serviceAccount.create Specifies whether a ServiceAccount should be created
     create: false
-
-  ## @param keycloakx.extraInitContainers [default: see values.yaml] Init containers; used only when `global.runtimeBuild.enabled` is true
-  ##
-  ## These are responsible for copying themes and providers to their installed locations in /opt/keycloak/{themes,providers}
-  ## Currently this does so by mounting an EmptyDir volume first in the initcontainer, copying files to it, then mounting it in the target container
-  extraInitContainers: |
-    {{- if .Values.global.runtimeBuild.enabled -}}
-    - name: keycloak-init
-      image: ghcr.io/dataoneorg/keycloak-init:0.2.0
-      imagePullPolicy: IfNotPresent
-      command:
-        - sh
-      args:
-        - -c
-        - |
-          echo "Copying providers..."
-          cp /providers/* /opt/keycloak/providers
-          echo "Copying themes..."
-          cp -r /themes/* /opt/keycloak/themes
-          echo "Finished copying init files"
-      volumeMounts:
-        - name: providers
-          mountPath: /opt/keycloak/providers
-        - name: themes
-          mountPath: /opt/keycloak/themes
-    {{- end }}
 
   ## @param keycloakx.command [default: see values.yaml] Overrides the default entrypoint of the Keycloak container
   ##
@@ -156,6 +134,7 @@ keycloakx:
   ## and `--spi-a--b--c` becomes `KC_SPI_A__B__C`. See https://www.keycloak.org/server/all-config
   ## The keycloakx chart sets the database, cache, proxy, health and metrics options itself.
   ##
+  ## - KC_SPI_THEME__*: theme caching is turned off only in runtime-build mode (`global.runtimeBuild.enabled`).
   ## - KC_BOOTSTRAP_ADMIN_* create a temporary admin account, only when the master realm does not exist yet
   ##   (a fresh database). Replace it with a permanent admin account, then delete it.
   ## - JAVA_OPTS_APPEND: -XX:-UseBASE64Intrinsics works around a JDK bug on some CPUs.
@@ -178,12 +157,14 @@ keycloakx:
       value: info
     - name: KC_SPI_EVENTS_LISTENER__JBOSS_LOGGING__ERROR_LEVEL
       value: warn
+    {{- if .Values.global.runtimeBuild.enabled }}
     - name: KC_SPI_THEME__STATIC_MAX_AGE
       value: "-1"
     - name: KC_SPI_THEME__CACHE_THEMES
       value: "false"
     - name: KC_SPI_THEME__CACHE_TEMPLATES
       value: "false"
+    {{- end }}
     - name: KC_BOOTSTRAP_ADMIN_USERNAME
       value: kcadmin
     - name: KC_BOOTSTRAP_ADMIN_PASSWORD
@@ -194,19 +175,11 @@ keycloakx:
     - name: JAVA_OPTS_APPEND
       value: -XX:-UseBASE64Intrinsics
 
-  ## @param keycloakx.extraVolumes [default: see values.yaml] Additional volumes: the Keycloak vault, plus the volumes for runtime-build mode and realm import
-  ##
-  ## In runtime-build mode, `providers` and `themes` are emptyDir volumes filled by the init container.
+  ## @param keycloakx.extraVolumes [default: see values.yaml] Additional volumes: the Keycloak vault, and the realm to import when `global.realm.import` is true
   extraVolumes: |
     - name: vault
       secret:
           secretName: kc-vault
-    {{- if .Values.global.runtimeBuild.enabled }}
-    - name: providers
-      emptyDir: {}
-    - name: themes
-      emptyDir: {}
-    {{- end }}
     {{- if .Values.global.realm.import }}
     - name: realms
       configMap:
@@ -217,12 +190,6 @@ keycloakx:
   extraVolumeMounts: |
     - name: vault
       mountPath: /opt/keycloak/vault
-    {{- if .Values.global.runtimeBuild.enabled }}
-    - name: providers
-      mountPath: /opt/keycloak/providers
-    - name: themes
-      mountPath: /opt/keycloak/themes
-    {{- end }}
     {{- if .Values.global.realm.import }}
     - name: realms
       mountPath: /opt/keycloak/data/import
