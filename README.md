@@ -16,15 +16,15 @@ DataONE in general is an open source, community project.  We [welcome contributi
 
 This helm chart deploys the CNCF [Keycloak](https://www.keycloak.org/) platform as a component within the [DataONE](https://dataone.org) authentication infrastructure. It depends on the [Codecentric `keycloakx` helm chart](https://github.com/codecentric/helm-charts/tree/master/charts/keycloakx) (7.4.0), which deploys Keycloak as a StatefulSet, and configures it to run the [`dataone-keycloak` image](#the-dataone-keycloak-image): Keycloak with the DataONE ORCID provider and theme already built in. The chart also creates a [CloudNativePG](https://cloudnative-pg.io/) PostgreSQL cluster for Keycloak's database, so the CloudNativePG operator must be installed in the cluster.
 
-Two things share the name `dataone-keycloak`: the Helm chart (`oci://ghcr.io/dataone/charts/dataone-keycloak`, versioned in `Chart.yaml`) and the container image it runs (`ghcr.io/dataoneorg/dataone-keycloak`, versioned in its tag). Both are built from this repository.
+Two things share the name `dataone-keycloak`: the Helm chart (`oci://ghcr.io/dataoneorg/charts/dataone-keycloak`) and the container image it runs (`ghcr.io/dataoneorg/dataone-keycloak`). Both are built from this repository and share its release version, e.g. `1.4.0`.
 
 ## Install pre-requisite secrets
 
-Kubernetes `secrets` are needed to configure the underlying postgres database (provided by CloudNative Postgres, CNPG, described below), as well as secrets for keycloak and the keycloak vault. Customize secrets files and create the secrets before proceeding with the subsequent install steps. Example secrets files are provided in the `admin` directory.
+Kubernetes `secrets` are needed to configure the underlying postgres database (provided by CloudNative Postgres, CNPG, described below), as well as secrets for keycloak and the keycloak vault. Customize secrets files and create the secrets before proceeding with the subsequent install steps. Example secrets files are provided in the `admin` directory (`admin/*-example.yaml`); copy them to files such as the ones below (`admin/k*secret*.yaml` is ignored by git) and fill in the values.
 
 ```zsh
 # CNPG secret configuring database user and password (see below)
-❯ kubectl apply -n keycloak -f admin/keycloakx-cnpg-secret-prod.yaml
+❯ kubectl apply -n keycloak -f admin/keycloak-cnpg-secret-prod.yaml
 secret/keycloak-pg created
 
 # Keycloak `kcadmin` user password to bootstrap cluster administration
@@ -51,19 +51,12 @@ The chart's `values.yaml` holds the defaults shared by every cluster. Settings t
 
 Make sure you're in the correct k8s context, then:
 
-```txt
-❯ helm upgrade --install keycloakx -n keycloak -f values-prod-overrides.yaml \
-       oci://ghcr.io/dataone/charts/dataone-keycloak --version [version]
-Release "keycloakx" has been upgraded. Happy Helming!
-NAME: keycloakx
-LAST DEPLOYED: Mon Sep 15 14:39:24 2025
-NAMESPACE: keycloak
-STATUS: deployed
-REVISION: 11
-TEST SUITE: None
-NOTES:
-1. Get the application URL by running these commands:
+```bash
+helm upgrade --install keycloakx -n keycloak -f values-prod-overrides.yaml \
+    oci://ghcr.io/dataoneorg/charts/dataone-keycloak --version [version]
 ```
+
+To install from a checkout of this repository instead, run `helm dependency build` once, then use `.` in place of the `oci://` reference and `--version`.
 
 ### The bootstrap admin account
 
@@ -96,14 +89,25 @@ kubectl wait pod -n keycloak -l app.kubernetes.io/name=keycloakx --for=delete --
 
 # 3. Upgrade; the StatefulSet comes back with its configured replicas
 helm upgrade keycloakx -n keycloak -f values-<cluster>-overrides.yaml \
-    oci://ghcr.io/dataone/charts/dataone-keycloak --version [version]
+    oci://ghcr.io/dataoneorg/charts/dataone-keycloak --version [version]
 ```
 
 The first pod runs the migration before it becomes Ready, so expect a few minutes of downtime. To roll back, scale to 0 again, restore the database from the backup (`admin/backup-recovery.yaml`), and `helm rollback` to the previous revision.
 
+**Upgrading from chart 1.3.0** (Keycloak 26.5) to 1.4.0 (Keycloak 26.8) is a minor upgrade, so follow the steps above. Also move your override file to the 1.4.0 layout: start from [admin/values-overrides-example.yaml](admin/values-overrides-example.yaml), and remove any `command`, `args` and `ingress` settings, which the chart now sets from `global.*`.
+
+### Expected log messages
+
+Keycloak 26.8 logs a few warnings that need no action: the deprecated `shouldAttachRoute` option and the deprecated features `identity-brokering-api:v1` and `twitter-broker:v1` (both Keycloak defaults), and an OpenTelemetry "API usage issue detected" message. During a rolling restart, joining pods may also log JGroups `failed sending graceful close … Broken pipe` errors, or a `duplicate key value violates unique constraint "constraint_jgroups_ping"` error, just before the cluster forms; they are harmless if the pod then logs a cluster view with every member.
+
 ## The dataone-keycloak image
 
-The chart runs `ghcr.io/dataoneorg/dataone-keycloak`, built from [docker/Dockerfile](docker/Dockerfile): the official Keycloak image plus the ORCID provider and the `dataone` theme from [themes/dataone](themes/dataone), already built with `kc.sh build`. Its tag is `<Keycloak tag>-dataone-<version>`, e.g. `26.8.2-3-dataone-1.0.0`; the DataONE version changes whenever the provider or theme changes. `keycloakx.image` in `values.yaml` selects the image by tag and digest.
+The chart runs `ghcr.io/dataoneorg/dataone-keycloak`, built from [docker/Dockerfile](docker/Dockerfile): the official Keycloak image plus the ORCID provider and the `dataone` theme from [themes/dataone](themes/dataone), already built with `kc.sh build`. Its tag is the release version of this repository, the same as the chart version (e.g. `1.4.0`), and `keycloakx.image` in `values.yaml` selects it by tag and digest. The Keycloak version in the image is the chart's `appVersion` (shown by `helm list`), and it is recorded in the image's labels along with the base image digest and the ORCID provider version:
+
+```bash
+docker buildx imagetools inspect ghcr.io/dataoneorg/dataone-keycloak:1.4.0 \
+    --format '{{ (index .Image "linux/amd64").Config.Labels | json }}'
+```
 
 `global.runtimeBuild.enabled` picks one of two modes. Both use the same image.
 
@@ -112,30 +116,36 @@ The chart runs `ghcr.io/dataoneorg/dataone-keycloak`, built from [docker/Dockerf
 
 ### Building and publishing a release
 
-Images are built by hand with [docker/build-image.sh](docker/build-image.sh), which needs Docker with the containerd image store (the default in Docker Desktop) and, to push, `docker login ghcr.io`.
+Each release of this repository publishes the chart and the image with the same version, even when nothing in the image changed. Images are built by hand with [docker/build-image.sh](docker/build-image.sh), which needs Docker with the containerd image store (the default in Docker Desktop) and, to push, `docker login ghcr.io`.
 
-1. **Update the versions** in the `ARG` lines of `docker/Dockerfile`, if they change:
-   - `KC_BASE`, the official Keycloak image, by tag and digest. Get the digest with
-     `docker buildx imagetools inspect quay.io/keycloak/keycloak:<tag> --format '{{.Manifest.Digest}}'`.
-   - `ORCID_VERSION` and `ORCID_SHA256`, the [keycloak-orcid release](https://github.com/eosc-kc/keycloak-orcid/releases) and the SHA-256 of its `keycloak-orcid.jar`
-     (`curl -sL <jar URL> | shasum -a 256`).
-2. **Build and check** both platforms (`linux/amd64`, `linux/arm64`) without pushing. The script checks each platform's image (the provider, the theme, the pre-built configuration, a non-root user) and prints the tag:
-
-   ```bash
-   docker/build-image.sh 1.0.1
-   ```
-
-3. **Push** it. The script refuses to replace a tag that is already published, and prints the `repository`, `tag` and `digest` to use:
+1. **Set the versions**, on the release branch:
+   - `version` in `Chart.yaml`: the new release, e.g. `1.4.0`. The script uses it as the image tag.
+   - If Keycloak changes: `KC_BASE` in `docker/Dockerfile`, the official image by tag and digest (get the digest with `docker buildx imagetools inspect quay.io/keycloak/keycloak:<tag> --format '{{.Manifest.Digest}}'`), and `appVersion` in `Chart.yaml`, its Keycloak release (e.g. `26.8.2`). A Keycloak minor or major upgrade needs at least a minor release, and its release notes should point to [Upgrading Keycloak](#upgrading-keycloak).
+   - If the ORCID provider changes: `ORCID_VERSION` and `ORCID_SHA256` in `docker/Dockerfile`, the [keycloak-orcid release](https://github.com/eosc-kc/keycloak-orcid/releases) and the SHA-256 of its `keycloak-orcid.jar` (`curl -sL <jar URL> | shasum -a 256`).
+2. **Build a release candidate and test it on a dev cluster.** The script builds both platforms (`linux/amd64`, `linux/arm64`), checks each one (the provider, the theme, the pre-built configuration, a non-root user), and prints the `repository`, `tag` and `digest` for `values.yaml`. It only accepts the chart version or a pre-release of it, it refuses to push uncommitted changes or a tag that already exists, and it records the git commit in the image's `org.opencontainers.image.revision` label.
 
    ```bash
-   docker/build-image.sh --push 1.0.1
+   docker/build-image.sh 1.4.0-rc1           # build and check only
+   docker/build-image.sh --push 1.4.0-rc1    # after committing
    ```
 
-   A new image repository on ghcr.io is private: make it public in its package settings, so clusters can pull it without a pull secret.
-4. **Update `keycloakx.image`** in `values.yaml` with the printed tag and digest, and deploy it to a dev cluster.
-5. **Release the chart:** bump `version` in `Chart.yaml` and publish the chart as usual.
+   Put the printed tag and digest in `keycloakx.image` in `values.yaml`, `helm upgrade` the dev cluster, and test it.
+3. **Build the release image** from the same commit, plus the `values.yaml` change, once the candidate passes:
 
-Every version lives in one place: the Keycloak base and ORCID provider in `docker/Dockerfile`, the image in `keycloakx.image` in `values.yaml`, the `keycloakx` chart in `Chart.yaml` (and `Chart.lock`, with `helm dependency update`), the chart itself in `Chart.yaml`, and PostgreSQL in `keycloakx.database.image.name`.
+   ```bash
+   docker/build-image.sh --push              # tag = Chart.yaml version, e.g. 1.4.0
+   ```
+
+   Set its tag and digest in `values.yaml`, commit, and deploy it to the dev cluster once more.
+4. **Release:** merge to `main`, tag the release (e.g. `1.4.0`) and create the GitHub release, as described in [CONTRIBUTING.md](CONTRIBUTING.md#-release-process). Then publish the chart from the tagged commit:
+
+   ```bash
+   helm dependency build
+   helm package .                     # writes dataone-keycloak-1.4.0.tgz
+   helm push dataone-keycloak-1.4.0.tgz oci://ghcr.io/dataoneorg/charts
+   ```
+
+Each version lives in one place: the Keycloak base and ORCID provider in `docker/Dockerfile`; the release version (and so the image tag) and the Keycloak `appVersion` in `Chart.yaml`; the deployed image in `keycloakx.image` in `values.yaml`; the `keycloakx` chart in `Chart.yaml` (and `Chart.lock`, with `helm dependency update`); and PostgreSQL in `keycloakx.database.image.name`.
 
 ### Theme development
 
@@ -168,7 +178,7 @@ Copied files last only until the pod restarts. When the theme is ready, commit i
 
 ## Setting up CloudNativePG postgres database
 
-The helm chart creates a CloudNativePG postgres cluster (`keycloakx-cnpg`) with one read-write node and two read-only replicas. The defaults generally work fine, as long as the `keycloak-pg` secret is created as described above. The key value is `keycloakx.database.image.name`, the full CNPG postgres image reference, which defaults to `ghcr.io/cloudnative-pg/postgresql:17.12-standard-trixie`. Prefer a dated tag or `@sha256:` digest. Image catalogs (`image.catalog`) are not supported.
+The helm chart creates a CloudNativePG postgres cluster (`keycloakx-cnpg`) with one read-write node and two read-only replicas. The defaults generally work fine, as long as the `keycloak-pg` secret is created as described above. The key value is `keycloakx.database.image.name`, the full CNPG postgres image reference, which defaults to a dated `17.12` `standard-trixie` image (see the Parameters table). Prefer a dated tag or `@sha256:` digest. Image catalogs (`image.catalog`) are not supported.
 
 **Minor upgrades** (e.g., 17.5 → 17.12): change `image.name` and run `helm upgrade`. CNPG updates the replicas first, then switches the primary over to an updated replica (`primaryUpdateMethod: switchover`). Expect a few seconds of DB unavailability and a few Keycloak connection errors. When the image changes, the chart also runs a one-shot `keycloakx-cnpg-collation-<hash>` Job. If the OS collation library changed, it reindexes the Keycloak database and refreshes its collation version. Check it with `kubectl logs job/keycloakx-cnpg-collation-<hash> -n keycloak`. Retry with `collationRefresh.force=true`.
 
@@ -184,7 +194,7 @@ kubectl cnpg psql keycloakx-cnpg -n keycloak -- \
 
 **Major upgrades** (e.g., 17 → 18) can't be done in place by this chart. Don't change the major version.
 
-After a few minutes from chart creation, CNPG will spin up the postgres replicas, and you can view the status of the cluster using the `kubectl cnpg` plugin:
+After a few minutes from chart creation, CNPG will spin up the postgres replicas, and you can view the status of the cluster using the `kubectl cnpg` plugin. For example (older output):
 
 ```bash
 ❯ kubectl cnpg status keycloakx-cnpg -n keycloak
@@ -234,7 +244,7 @@ keycloakx-http             ClusterIP   10.101.226.135   <none>        9000/TCP,8
 
 The chart comes with preconfigured templates supporting the use of volume snapshots to perform CloudNativePG hot backups. To configure this, you must set `backup.enabled: true` and be sure to set the `backup.volumeSnapshot.className` and `backup.schedule` to reasonable values for your cluster. Once this has been created, a `ScheduledBackup` will be created, generating one or more CNPG `Backup` objects with their associated snapshot at the designated time.
 
-By default, the backups will be retained for the number of days defined in values.yaml as: `backup.retentionPolicy.days`, after which the backups and their underlying volumeSnapshots will be deleted. (This automatic cleanup is recommended, but can be be controlled via the `backup.volumeSnapshot.snapshotOwnerReference` parameter - see decumentation in values.yaml).
+By default, the backups will be retained for the number of days defined in values.yaml as: `backup.retentionPolicy.days`, after which the backups and their underlying volumeSnapshots will be deleted. (This automatic cleanup is recommended, but can be controlled via the `backup.volumeSnapshot.snapshotOwnerReference` parameter; see the documentation in values.yaml.)
 
 ## Parameters
 

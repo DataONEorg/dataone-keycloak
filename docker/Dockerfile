@@ -9,8 +9,9 @@
 # tag and digest for values.yaml.
 #
 # The ARGs below hold the default version of everything in the image; override any of them with
-# --build-arg. The chart's keycloakx.image in values.yaml selects which published dataone-keycloak
-# image (tag and digest) to deploy.
+# --build-arg. The image is tagged with the repository's release version (the chart version, e.g.
+# 1.4.0); the Keycloak version is in the org.opencontainers.image.base.name label. The chart's
+# keycloakx.image in values.yaml selects which published image (tag and digest) to deploy.
 
 # Official Keycloak image, pinned by tag and digest
 ARG KC_BASE=quay.io/keycloak/keycloak:26.8.2-3@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
@@ -48,6 +49,8 @@ FROM ${KC_BASE}
 ARG KC_BASE
 ARG ORCID_VERSION
 ARG IMAGE_VERSION=dev
+ARG REVISION=unknown
+ARG CREATED
 
 # Same build-time options as the builder stage, so that a `kc.sh build` in the pod
 # (global.runtimeBuild.enabled) produces the same result.
@@ -62,7 +65,11 @@ COPY --from=builder /opt/keycloak/ /opt/keycloak/
 LABEL org.opencontainers.image.title="dataone-keycloak" \
       org.opencontainers.image.description="Keycloak with the DataONE ORCID provider and dataone theme, pre-built" \
       org.opencontainers.image.source="https://github.com/DataONEorg/dataone-keycloak" \
+      org.opencontainers.image.url="https://github.com/DataONEorg/dataone-keycloak" \
+      org.opencontainers.image.documentation="https://github.com/DataONEorg/dataone-keycloak#readme" \
+      org.opencontainers.image.created="${CREATED}" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.version="${IMAGE_VERSION}" \
+      org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.base.name="${KC_BASE}" \
       org.dataone.keycloak-orcid.version="${ORCID_VERSION}"

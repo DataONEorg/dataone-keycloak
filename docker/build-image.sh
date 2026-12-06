@@ -3,17 +3,20 @@
 # Build the ghcr.io/dataoneorg/dataone-keycloak image for linux/amd64 and linux/arm64, check it, and
 # print the tag and digest to put in values.yaml (keycloakx.image). It pushes only with --push.
 #
-# Usage: docker/build-image.sh [--push] [--no-cache] <dataone-version>
-#   <dataone-version>  the DataONE part of the tag, e.g. 1.0.0 or 1.0.0-rc2. The tag is
-#                      <Keycloak tag>-dataone-<dataone-version>, e.g. 26.8.2-3-dataone-1.0.0.
-#   --push             push the image after a successful build and check. Refuses if the tag already
-#                      exists in the registry, because published tags must not change.
-#   --no-cache         build from scratch.
+# Usage: docker/build-image.sh [--push] [--no-cache] [<version>]
+#   <version>   the image tag. The default is the chart version in Chart.yaml (e.g. 1.4.0); the only
+#               other value allowed is a pre-release of it (e.g. 1.4.0-rc4), so the image and the
+#               chart always share a version.
+#   --push      push the image after a successful build and check. Refuses if the tag already exists
+#               in the registry (published tags must not change) or if the working tree has
+#               uncommitted changes (a pushed image must match a commit).
+#   --no-cache  build from scratch.
 #
 # Versions: the Keycloak base image and the ORCID provider version and checksum are the ARG defaults
 # in the Dockerfile; this script reads them from there. To build with different ones, change the
 # Dockerfile, or set KC_BASE, ORCID_VERSION and ORCID_SHA256 in the environment (each one set is passed
-# as a --build-arg).
+# as a --build-arg). The Keycloak version is not in the tag; it's in the image's
+# org.opencontainers.image.base.name label, and Chart.yaml's appVersion should match it.
 #
 # Needs Docker with the containerd image store (Docker Desktop's default), so that a multi-platform
 # build can be loaded locally and checked before it is pushed. Push needs `docker login ghcr.io`.
@@ -24,7 +27,7 @@ IMAGE=ghcr.io/dataoneorg/dataone-keycloak
 DOCKERFILE=docker/Dockerfile
 PLATFORMS=(linux/amd64 linux/arm64)
 
-usage() { sed -n '6,12p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '6,13p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 push=false
 cache_flag=()
@@ -35,17 +38,23 @@ while [ $# -gt 0 ]; do
     --no-cache) cache_flag=(--no-cache) ;;
     -h|--help) usage 0 ;;
     -*) echo "Unknown option: $1" >&2; usage 1 >&2 ;;
-    *) [ -z "$version" ] || { echo "Only one <dataone-version> allowed" >&2; exit 1; }; version="$1" ;;
+    *) [ -z "$version" ] || { echo "Only one <version> allowed" >&2; exit 1; }; version="$1" ;;
   esac
   shift
 done
-[ -n "$version" ] || { echo "Missing <dataone-version>" >&2; usage 1 >&2; }
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || {
-  echo "<dataone-version> must look like 1.0.0 or 1.0.0-rc2, not '$version'" >&2; exit 1; }
 
 # Run from the repository root: the build context is the root (see .dockerignore).
 cd "$(dirname "$0")/.."
 [ -f "$DOCKERFILE" ] || { echo "No $DOCKERFILE; run this from a checkout of the repo" >&2; exit 1; }
+
+chart_version=$(sed -n 's/^version:[[:space:]]*"\{0,1\}\([^"[:space:]]*\)"\{0,1\}.*$/\1/p' Chart.yaml | head -1)
+chart_app_version=$(sed -n 's/^appVersion:[[:space:]]*"\{0,1\}\([^"[:space:]]*\)"\{0,1\}.*$/\1/p' Chart.yaml | head -1)
+[ -n "$chart_version" ] || { echo "Can't read version from Chart.yaml" >&2; exit 1; }
+version="${version:-$chart_version}"
+if [ "$version" != "$chart_version" ] && ! [[ "$version" =~ ^${chart_version//./\\.}-[0-9A-Za-z.]+$ ]]; then
+  echo "<version> must be the chart version ($chart_version) or a pre-release of it ($chart_version-rc1), not '$version'" >&2
+  exit 1
+fi
 
 # The default value of ARG <name> in the Dockerfile.
 arg_default() {
@@ -62,18 +71,32 @@ for name in KC_BASE ORCID_VERSION ORCID_SHA256; do
   fi
 done
 
-# The Keycloak tag: KC_BASE is <repo>:<tag>[@<digest>].
+# The Keycloak version: KC_BASE is <repo>:<tag>[@<digest>], and the tag is e.g. 26.8.2-3 (the -3 is
+# the image build). Chart.yaml's appVersion should be its Keycloak release, e.g. 26.8.2.
 kc_ref="${KC_BASE%%@*}"
 kc_tag="${kc_ref##*:}"
 [ "$kc_tag" != "$kc_ref" ] || { echo "KC_BASE has no tag: $KC_BASE" >&2; exit 1; }
-tag="${kc_tag}-dataone-${version}"
+tag="$version"
 ref="$IMAGE:$tag"
+
+revision=$(git rev-parse HEAD 2>/dev/null || echo unknown)
+dirty=false
+[ -z "$(git status --porcelain 2>/dev/null)" ] || dirty=true
+$dirty && revision="$revision-dirty"
 
 echo "Image:    $ref"
 echo "Base:     $KC_BASE"
 echo "ORCID:    $ORCID_VERSION"
+echo "Revision: $revision"
 echo "Push:     $push"
-if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+if [ "${kc_tag%%-*}" != "$chart_app_version" ]; then
+  echo "Warning:  Chart.yaml appVersion ($chart_app_version) doesn't match the Keycloak base ($kc_tag)." >&2
+fi
+if $dirty; then
+  if $push; then
+    echo "The working tree has uncommitted changes; commit them before pushing a release image." >&2
+    exit 1
+  fi
   echo "Note:     the working tree has uncommitted changes; the image is built from them."
 fi
 echo
@@ -85,7 +108,8 @@ fi
 
 platform_list=$(IFS=,; echo "${PLATFORMS[*]}")
 docker buildx build --builder default --platform "$platform_list" ${cache_flag[@]+"${cache_flag[@]}"} \
-  -f "$DOCKERFILE" ${build_args[@]+"${build_args[@]}"} --build-arg "IMAGE_VERSION=$tag" \
+  -f "$DOCKERFILE" ${build_args[@]+"${build_args[@]}"} --build-arg "IMAGE_VERSION=$tag" --build-arg "REVISION=$revision" \
+  --build-arg "CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   -t "$ref" --load .
 
 echo

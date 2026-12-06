@@ -23,11 +23,12 @@ type: application
 # Versions are expected to follow Semantic Versioning (https://semver.org/)
 version: 1.4.0
 
-# This is the version number of the application being deployed. This version number should be
-# incremented each time you make changes to the application. Versions are not expected to
-# follow Semantic Versioning. They should reflect the version the application is using.
-# It is recommended to use it with quotes.
-appVersion: "7.4.0"
+# The chart version is also the version (tag) of the ghcr.io/dataoneorg/dataone-keycloak image that
+# this release deploys (keycloakx.image in values.yaml).
+#
+# appVersion is the Keycloak release in that image, so `helm list` shows it; keep it in step with
+# KC_BASE in docker/Dockerfile (docker/build-image.sh warns if they differ).
+appVersion: "26.8.2"
 
 dependencies:
   - name: keycloakx

@@ -1,13 +1,9 @@
-## Default values for dataone-keycloak
-## This is a YAML-formatted file.
-##
-##     * * *   NOTE: SOME VALUES INCLUDE THE PLACEHOLDER "${RELEASE_NAME}",   * * *
-##     * * *         WHICH MUST BE REPLACED BY THE ACTUAL RELEASE NAME        * * *
+## Default values for dataone-keycloak, shared by every cluster.
+## Per-cluster settings go in an override file; see admin/values-overrides-example.yaml.
 ##
 ## Make sure you're in the correct k8s context, then:
-##  $ helm upgrade --install keycloakx -n keycloak -f values.yaml \
-##         oci://ghcr.io/dataone/charts/dataone-keycloak --version [version] \
-##             --debug --render-subchart-notes
+##  $ helm upgrade --install keycloakx -n keycloak -f values-<cluster>-overrides.yaml \
+##         oci://ghcr.io/dataoneorg/charts/dataone-keycloak --version [version]
 ##
 
 ## @section Global Properties Shared Across Sub-Charts Within This Deployment
@@ -91,9 +87,10 @@ keycloakx:
   replicas: 3
 
   ## The DataONE Keycloak image, built from docker/Dockerfile: the official Keycloak image plus
-  ## the ORCID provider and the dataone theme, already built with `kc.sh build`. Its tag is
-  ## <Keycloak tag>-dataone-<version>. Pinning it here also means that upgrading the keycloakx
-  ## dependency never changes the Keycloak version by itself.
+  ## the ORCID provider and the dataone theme, already built with `kc.sh build`. Its tag is the
+  ## repository release version, the same as the chart version (e.g. 1.4.0); the Keycloak version in it
+  ## is Chart.yaml's appVersion. Pinning it here also means that upgrading the keycloakx dependency never
+  ## changes the Keycloak version by itself.
   ## IMPORTANT: a Keycloak minor-version upgrade (e.g. 26.5 -> 26.8) migrates the database and cannot be
   ## done as a rolling update. Scale the StatefulSet to 0 before running `helm upgrade` (see README).
   image:
