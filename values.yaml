@@ -90,7 +90,7 @@ keycloakx:
   ## @param keycloakx.replicas The number of keycloak replicas to create (has no effect if autoscaling enabled)
   replicas: 3
 
-  ## The DataONE Keycloak image, built from docker/Dockerfile.keycloak: the official Keycloak image plus
+  ## The DataONE Keycloak image, built from docker/Dockerfile: the official Keycloak image plus
   ## the ORCID provider and the dataone theme, already built with `kc.sh build`. Its tag is
   ## <Keycloak tag>-dataone-<version>. Pinning it here also means that upgrading the keycloakx
   ## dependency never changes the Keycloak version by itself.
@@ -137,7 +137,6 @@ keycloakx:
   ## - KC_SPI_THEME__*: theme caching is turned off only in runtime-build mode (`global.runtimeBuild.enabled`).
   ## - KC_BOOTSTRAP_ADMIN_* create a temporary admin account, only when the master realm does not exist yet
   ##   (a fresh database). Replace it with a permanent admin account, then delete it.
-  ## - JAVA_OPTS_APPEND: -XX:-UseBASE64Intrinsics works around a JDK bug on some CPUs.
   extraEnv: |
     - name: DATAONE_RUNTIME_BUILD
       value: {{ .Values.global.runtimeBuild.enabled | quote }}
@@ -172,8 +171,6 @@ keycloakx:
         secretKeyRef:
           name: keycloak
           key: admin-password
-    - name: JAVA_OPTS_APPEND
-      value: -XX:-UseBASE64Intrinsics
 
   ## @param keycloakx.extraVolumes [default: see values.yaml] Additional volumes: the Keycloak vault, and the realm to import when `global.realm.import` is true
   extraVolumes: |

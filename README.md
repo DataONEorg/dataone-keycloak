@@ -14,7 +14,9 @@ DataONE services and member repositories.
 
 DataONE in general is an open source, community project.  We [welcome contributions](./CONTRIBUTING.md) in many forms, including code, graphics, documentation, bug reports, testing, etc.  Use the [DataONE discussions](https://github.com/DataONEorg/dataone/discussions) to discuss these contributions with us.
 
-This helm chart deploys the CNCF [Keycloak](https://www.keycloak.org/) platform as a component within the [DataONE](https://dataone.org) authentication infrastructure.  This chart depends on the [Codecentric `keycloakx` helm chart](https://github.com/codecentric/helm-charts/releases/tag/keycloakx-7.1.9), which in turn uses the stock Keycloak image and deploys it as configured. It does not install its own database, so one must provide a database instance and configure the chart to point at it.
+This helm chart deploys the CNCF [Keycloak](https://www.keycloak.org/) platform as a component within the [DataONE](https://dataone.org) authentication infrastructure. It depends on the [Codecentric `keycloakx` helm chart](https://github.com/codecentric/helm-charts/tree/master/charts/keycloakx) (7.4.0), which deploys Keycloak as a StatefulSet, and configures it to run the [`dataone-keycloak` image](#the-dataone-keycloak-image): Keycloak with the DataONE ORCID provider and theme already built in. The chart also creates a [CloudNativePG](https://cloudnative-pg.io/) PostgreSQL cluster for Keycloak's database, so the CloudNativePG operator must be installed in the cluster.
+
+Two things share the name `dataone-keycloak`: the Helm chart (`oci://ghcr.io/dataone/charts/dataone-keycloak`, versioned in `Chart.yaml`) and the container image it runs (`ghcr.io/dataoneorg/dataone-keycloak`, versioned in its tag). Both are built from this repository.
 
 ## Install pre-requisite secrets
 
@@ -63,20 +65,106 @@ NOTES:
 1. Get the application URL by running these commands:
 ```
 
+### The bootstrap admin account
+
+On a fresh database (when the `master` realm doesn't exist yet), Keycloak creates a temporary admin account, `kcadmin`, with the password from the `admin-password` key of the `keycloak` secret. Log in with it, create a permanent admin account, then delete `kcadmin`. On an existing database the settings are ignored.
+
+If every admin account is lost, Keycloak can create a new temporary one with `kc.sh bootstrap-admin`. All Keycloak pods must be stopped first, and the command needs the same database settings as the server; see [Admin bootstrap and recovery](https://www.keycloak.org/server/bootstrap-admin-recovery).
+
+### Realm import
+
+With `global.realm.import: true`, the chart renders `realms/dataone-realm.json` into a ConfigMap and Keycloak imports it at startup, but only if the `dataone` realm doesn't exist yet; an existing realm is never changed. This is meant for test clusters that may be rebuilt from an empty database. Leave it off (the default) in production, where the realm is managed in the admin console. The realm file needs `global.orcid.clientId`, `global.client.rootUrl` and `global.client.clientSecret`, and `helm` refuses to render without them when import is on.
+
 ## Adding ORCID provider
 
-DataONE uses [orcid.org](https://orcid.org) as an identity provider for common subject identifiers for people across the repository network for both authentication and access control purposes. This chart installs the [EOSC keycloak-orcid](https://github.com/eosc-kc/keycloak-orcid) provider plugin to enable login via ORCID identitities. 
+DataONE uses [orcid.org](https://orcid.org) as an identity provider for common subject identifiers for people across the repository network for both authentication and access control purposes. The `dataone-keycloak` image includes the [EOSC keycloak-orcid](https://github.com/eosc-kc/keycloak-orcid) provider plugin to enable login via ORCID identities. The ORCID client for each cluster is set in `global.orcid`, and its secret is in the Keycloak vault.
 
-## Deployment Options
+## Upgrading Keycloak
 
-The chart runs the `ghcr.io/dataoneorg/dataone-keycloak` image: the official Keycloak image with the [EOSC keycloak-orcid](https://github.com/eosc-kc/keycloak-orcid) provider and the `dataone` theme added, already built with `kc.sh build`. It is built from [docker/Dockerfile.keycloak](docker/Dockerfile.keycloak), and its tag is `<Keycloak tag>-dataone-<version>`, e.g. `26.8.2-3-dataone-1.0.0`. The tag and digest are set in `keycloakx.image` in `values.yaml`.
+A Keycloak **patch** upgrade (e.g. 26.8.2 → 26.8.3), or a new `dataone-keycloak` image on the same Keycloak version, is a normal rolling `helm upgrade`.
+
+A Keycloak **minor or major** upgrade (e.g. 26.5 → 26.8) migrates the database on first start, so old and new versions can't run side by side, and the migration can't be undone. Back up first, stop all Keycloak pods, then upgrade:
+
+```bash
+# 1. Back up the database: set a new metadata.name in admin/backup-ondemand.yaml, then
+kubectl apply -n keycloak -f admin/backup-ondemand.yaml
+kubectl get backup -n keycloak          # wait until the new backup's PHASE is completed
+
+# 2. Stop Keycloak and wait for the pods to go
+kubectl scale sts keycloakx -n keycloak --replicas=0
+kubectl wait pod -n keycloak -l app.kubernetes.io/name=keycloakx --for=delete --timeout=5m
+
+# 3. Upgrade; the StatefulSet comes back with its configured replicas
+helm upgrade keycloakx -n keycloak -f values-<cluster>-overrides.yaml \
+    oci://ghcr.io/dataone/charts/dataone-keycloak --version [version]
+```
+
+The first pod runs the migration before it becomes Ready, so expect a few minutes of downtime. To roll back, scale to 0 again, restore the database from the backup (`admin/backup-recovery.yaml`), and `helm rollback` to the previous revision.
+
+## The dataone-keycloak image
+
+The chart runs `ghcr.io/dataoneorg/dataone-keycloak`, built from [docker/Dockerfile](docker/Dockerfile): the official Keycloak image plus the ORCID provider and the `dataone` theme from [themes/dataone](themes/dataone), already built with `kc.sh build`. Its tag is `<Keycloak tag>-dataone-<version>`, e.g. `26.8.2-3-dataone-1.0.0`; the DataONE version changes whenever the provider or theme changes. `keycloakx.image` in `values.yaml` selects the image by tag and digest.
 
 `global.runtimeBuild.enabled` picks one of two modes. Both use the same image.
 
-- **Pre-built (default, `false`):** pods run `kc.sh start --optimized` straight away, with theme caching on.
-- **Runtime build (`true`, for theme development on dev):** pods run `kc.sh build` first, and theme caching is off, so theme files copied into a running pod show up on the next page load.
+- **Pre-built (default, `false`):** pods start Keycloak straight away with `kc.sh start --optimized`, with theme caching on. Pods are Ready in about 25 s.
+- **Runtime build (`true`):** pods run `kc.sh build` first, which rebuilds Keycloak's configuration from the pod's environment, and theme caching is off. Pods are Ready in about 50 s. Use it on a dev cluster for [theme development](#theme-development).
 
-Building and publishing the image, and the theme-development workflow, are being documented as part of [issue #32](https://github.com/DataONEorg/dataone-keycloak/issues/32).
+### Building and publishing a release
+
+Images are built by hand with [docker/build-image.sh](docker/build-image.sh), which needs Docker with the containerd image store (the default in Docker Desktop) and, to push, `docker login ghcr.io`.
+
+1. **Update the versions** in the `ARG` lines of `docker/Dockerfile`, if they change:
+   - `KC_BASE`, the official Keycloak image, by tag and digest. Get the digest with
+     `docker buildx imagetools inspect quay.io/keycloak/keycloak:<tag> --format '{{.Manifest.Digest}}'`.
+   - `ORCID_VERSION` and `ORCID_SHA256`, the [keycloak-orcid release](https://github.com/eosc-kc/keycloak-orcid/releases) and the SHA-256 of its `keycloak-orcid.jar`
+     (`curl -sL <jar URL> | shasum -a 256`).
+2. **Build and check** both platforms (`linux/amd64`, `linux/arm64`) without pushing. The script checks each platform's image (the provider, the theme, the pre-built configuration, a non-root user) and prints the tag:
+
+   ```bash
+   docker/build-image.sh 1.0.1
+   ```
+
+3. **Push** it. The script refuses to replace a tag that is already published, and prints the `repository`, `tag` and `digest` to use:
+
+   ```bash
+   docker/build-image.sh --push 1.0.1
+   ```
+
+   A new image repository on ghcr.io is private: make it public in its package settings, so clusters can pull it without a pull secret.
+4. **Update `keycloakx.image`** in `values.yaml` with the printed tag and digest, and deploy it to a dev cluster.
+5. **Release the chart:** bump `version` in `Chart.yaml` and publish the chart as usual.
+
+Every version lives in one place: the Keycloak base and ORCID provider in `docker/Dockerfile`, the image in `keycloakx.image` in `values.yaml`, the `keycloakx` chart in `Chart.yaml` (and `Chart.lock`, with `helm dependency update`), the chart itself in `Chart.yaml`, and PostgreSQL in `keycloakx.database.image.name`.
+
+### Theme development
+
+The theme lives in [themes/dataone](themes/dataone). There are two ways to see changes before building a new image.
+
+**Locally, with Docker.** Run the image in Keycloak's development mode, with the theme from your working copy mounted over the one in the image. Development mode turns theme caching off, so edits show up when you reload the page:
+
+```bash
+docker run --rm -p 8080:8080 \
+  -v "$PWD/themes/dataone:/opt/keycloak/themes/dataone:ro" \
+  -e KC_DB=dev-file -e KC_VAULT_DIR=/tmp \
+  -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
+  ghcr.io/dataoneorg/dataone-keycloak:<tag> start-dev
+```
+
+Log in to the admin console at <http://localhost:8080/admin> as `admin`/`admin`, set **Realm settings → Themes → Login theme** to `dataone` in the `master` realm, and open <http://localhost:8080/realms/master/account> in a private window to see the login page. It uses a throwaway local database, so there is no ORCID button and no `dataone` realm.
+
+**On a dev cluster.** Switch the cluster to runtime-build mode, which turns theme caching off, by setting `global.runtimeBuild.enabled: true` in its override file and running `helm upgrade`. Then copy the theme into every pod (requests can go to any of them) and reload the page. The image has no `tar`, so `kubectl cp` doesn't work; this streams each file instead:
+
+```bash
+for pod in keycloakx-0 keycloakx-1 keycloakx-2; do
+  (cd themes && find dataone -type f ! -name .DS_Store) | while read -r f; do
+    kubectl exec -i -n keycloak "$pod" -- \
+      sh -c "mkdir -p '/opt/keycloak/themes/$(dirname "$f")' && cat > '/opt/keycloak/themes/$f'" < "themes/$f"
+  done
+done
+```
+
+Copied files last only until the pod restarts. When the theme is ready, commit it, [build and publish](#building-and-publishing-a-release) a new image, and switch the cluster back to pre-built mode.
 
 ## Setting up CloudNativePG postgres database
 

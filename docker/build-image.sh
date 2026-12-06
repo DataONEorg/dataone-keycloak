@@ -21,7 +21,7 @@
 set -euo pipefail
 
 IMAGE=ghcr.io/dataoneorg/dataone-keycloak
-DOCKERFILE=docker/Dockerfile.keycloak
+DOCKERFILE=docker/Dockerfile
 PLATFORMS=(linux/amd64 linux/arm64)
 
 usage() { sed -n '6,12p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }

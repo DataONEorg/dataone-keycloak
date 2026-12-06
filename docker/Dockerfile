@@ -4,7 +4,9 @@
 # with `kc.sh build` so pods can run `kc.sh start --optimized` without a build step at startup.
 #
 # Build from the repository root (the build context must contain themes/):
-#   docker buildx build -f docker/Dockerfile.keycloak -t dataone-keycloak:test --load .
+#   docker buildx build -f docker/Dockerfile -t dataone-keycloak:test --load .
+# For a release, use docker/build-image.sh, which builds both platforms, checks them and prints the
+# tag and digest for values.yaml.
 #
 # The ARGs below hold the default version of everything in the image; override any of them with
 # --build-arg. The chart's keycloakx.image in values.yaml selects which published dataone-keycloak

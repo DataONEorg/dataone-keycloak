@@ -8,3 +8,11 @@ themes
 kctest/.venv
 values-*
 velero
+# Image build files and repo metadata; not part of the chart
+docker/
+.dockerignore
+.gitignore
+.DS_Store
+.vscode/
+CONTRIBUTING.md
+docs/
