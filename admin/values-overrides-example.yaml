@@ -1,0 +1,41 @@
+## Example per-cluster override file for the dataone-keycloak chart.
+##
+## Copy it to values-<cluster>-overrides.yaml (that name pattern is in .gitignore), fill it in, and pass
+## it to helm after the chart's own values:
+##   helm upgrade --install keycloakx -n keycloak -f values-<cluster>-overrides.yaml \
+##       oci://ghcr.io/dataoneorg/charts/dataone-keycloak --version [version]
+##
+## Only settings that differ between clusters belong here. Everything else comes from the chart's
+## values.yaml. Secrets for the realm (ORCID, LDAP) are in the `kc-vault` Secret, not here.
+
+global:
+  realm:
+    ## Required. Public URL of Keycloak. Also sets the ingress host and TLS host.
+    frontend: https://auth.example.org
+    ## Import realms/dataone-realm.json at startup if the realm doesn't exist. Only for test clusters
+    ## that may be rebuilt from an empty database; leave it off in production.
+    import: false
+
+  ## The ORCID client registered for this cluster.
+  ## For the ORCID sandbox, use https://sandbox.orcid.org/oauth and https://api.sandbox.orcid.org/v3.0
+  orcid:
+    clientId: APP-XXXXXXXXXXXXXXXX
+    baseUrl: "https://orcid.org/oauth"
+    userInfoUrl: "https://api.orcid.org/v3.0"
+
+  ## Needed only when global.realm.import is true.
+  client:
+    rootUrl: "https://api.example.org"
+    clientSecret: ""
+
+  ## Optional: more logging, e.g. "info,org.keycloak.events:debug,org.keycloak.protocol.oidc:trace"
+  # logLevel: "info,org.keycloak.events:debug"
+
+keycloakx:
+  replicas: 3
+  database:
+    ## Must match the storage class of an existing database's volumes (kubectl get pvc); it can't be
+    ## changed in place.
+    storageClass: csi-cephfs-sc
+    image:
+      name: "ghcr.io/cloudnative-pg/postgresql:17.12-202611230809-standard-trixie"

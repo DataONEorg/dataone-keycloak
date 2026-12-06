@@ -30,7 +30,9 @@ spec:
       localeCType: en_US.UTF-8
       localeCollate: en_US.UTF-8
   storage:
-    storageClass: {{ .Values.keycloakx.database.storageClass }}
+    {{- with (.Values.keycloakx.database.storageClass | default .Values.global.defaultStorageClass) }}
+    storageClass: {{ . }}
+    {{- end }}
     size: {{ .Values.keycloakx.database.size }}
   {{- with .Values.backup }}
   backup:

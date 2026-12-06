@@ -1,3 +1,8 @@
+{{- /*
+The realm file(s) to import, only when global.realm.import is true. Keycloak imports a realm only if it
+does not already exist. The secrets in the file come from the Keycloak vault (${vault.*}) or from values.
+*/}}
+{{- if .Values.global.realm.import }}
 # Load all files in the "realms" directory into a ConfigMap
 apiVersion: v1
 kind: ConfigMap
@@ -10,4 +15,5 @@ data:
 {{- range $path, $content := .Files.Glob "realms/*" }}
   {{ base $path }}: |-
 {{ tpl ($currentScope.Files.Get $path) $currentScope | indent 4 }}
+{{- end }}
 {{- end }}

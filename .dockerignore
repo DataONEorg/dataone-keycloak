@@ -1,0 +1,4 @@
+# The image needs only the themes, so send nothing else to the Docker build context.
+*
+!themes/
+**/.DS_Store
